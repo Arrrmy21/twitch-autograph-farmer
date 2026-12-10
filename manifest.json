@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "Twitch Autograph Farmer",
   "version": "2.2",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0Y48iwdRxsCe/Z9t+APdvYUWzGIlbog2KfU2XeVN8d0FTG6gNrwAGM1gRF5DnIc+4Mw4duLsVKE8jGmxnHKxyYZgyaP9X0WZfb17vUWn5smcpV7u0C3ftb2D9ytfPyEJRX22kXlpJM6ve+Ca+OVAmhRUHEBZHnOq24qrhZrypVuHh6YbCLMhMMHyHUuiN0Zg2l+pDVNkpmnPpRWUx9BfUvvHod+4SWo1xzPr7YfVM/DiBnM4UQ7I/EjE97LMEuxzCrQztCtf+5+8pOnh/MSIeyIqH3h8RtMeNjEAHHj9a9b57hRZPV5Mn9JCGEshtobvUhaFSlFax8+1KgLxJvq72wIDAQAB",
   "description": "Збирає бали каналів на Twitch для розписів у Steam: чекліст, пріоритети, автоперемикання 2 слотів, бонуси та стріки.",
   "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "action": { "default_title": "Twitch Autograph Farmer", "default_icon": { "16": "icons/icon16.png", "48": "icons/icon48.png" } },

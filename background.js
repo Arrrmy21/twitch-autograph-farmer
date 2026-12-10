@@ -23,6 +23,7 @@ async function loadDb() {
   const { db } = await chrome.storage.local.get('db');
   const d = db || {};
   d.settings = { ...DEFAULT_SETTINGS, ...(d.settings || {}) };
+  delete d.settings.muteSlots; // до v2.4 замість slotVolume
   d.channels = d.channels || {};
   d.slots = d.slots || [];
   d.log = d.log || [];
@@ -315,11 +316,11 @@ async function setSlot(db, i, login, now) {
   const url = login ? `https://www.twitch.tv/${login}` : 'about:blank';
   const tab = await tabAlive(sl.tabId);
   if (tab) {
-    if (loginFromUrl(tab.url || '') !== login || !login) await chrome.tabs.update(tab.id, { url, muted: db.settings.muteSlots });
+    if (loginFromUrl(tab.url || '') !== login || !login) await chrome.tabs.update(tab.id, { url, muted: db.settings.slotVolume <= 0 });
   } else if (login) {
-    const t = await chrome.tabs.create({ url, pinned: true, active: false });
-    sl.tabId = t.id;
-    if (db.settings.muteSlots) await chrome.tabs.update(t.id, { muted: true });
+    const w = await chrome.windows.create({ url, focused: false, type: 'normal', ...slotWindowBounds(i) });
+    sl.tabId = w.tabs[0].id;
+    if (db.settings.slotVolume <= 0) await chrome.tabs.update(sl.tabId, { muted: true });
   } else {
     sl.tabId = null;
   }
@@ -332,12 +333,27 @@ async function setSlot(db, i, login, now) {
   sl.login = login;
 }
 
+// Фонову вкладку Chrome пригальмовує, заморожує або вивантажує, і Twitch перестає зараховувати перегляд,
+// тому кожен слот — окреме невелике вікно, де стрім є єдиною (отже, видимою) вкладкою.
+function slotWindowBounds(i) {
+  return { width: 520, height: 340, left: 20 + i * 540, top: 20 };
+}
+
 // Перевіряє, що вкладка слота існує і показує потрібний канал (наприклад, після рейду Twitch переводить на інший канал)
 async function ensureSlotTab(db, i) {
   const sl = db.slots[i];
   if (!sl.login) return;
   const tab = await tabAlive(sl.tabId);
   if (!tab) { sl.tabId = null; await setSlot(db, i, sl.login, Date.now()); return; }
+  const neighbours = await chrome.tabs.query({ windowId: tab.windowId });
+  if (neighbours.length > 1) {
+    // вкладка слота опинилась серед інших (стара закріплена вкладка до v2.4 або перетягнута) — виносимо в окреме вікно
+    if (tab.pinned) await chrome.tabs.update(tab.id, { pinned: false });
+    await chrome.windows.create({ tabId: tab.id, focused: false, type: 'normal', ...slotWindowBounds(i) });
+    addLog(db, `Слот ${i + 1}: виніс в окреме вікно`);
+  }
+  const muted = db.settings.slotVolume <= 0;
+  if (!!(tab.mutedInfo && tab.mutedInfo.muted) !== muted) await chrome.tabs.update(tab.id, { muted });
   if (tab.status === 'complete' && loginFromUrl(tab.url || '') !== sl.login) {
     await chrome.tabs.update(tab.id, { url: `https://www.twitch.tv/${sl.login}` });
     addLog(db, `Слот ${i + 1}: повернув на ${sl.login} (вкладку перевело на інший канал)`);
@@ -437,6 +453,11 @@ async function tick(opts = {}) {
   });
 }
 
+// null — вкладка не є слотом, і її звук не чіпаємо
+function slotAudio(db, isSlot) {
+  return { slotVolume: isSlot && db.running ? db.settings.slotVolume : null };
+}
+
 function parseExactBalance(text) {
   if (!text) return null;
   const t = String(text).trim();
@@ -463,6 +484,14 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
             }
           }
           db.tabBeats[tabId] = now;
+          return slotAudio(db, isSlot);
+        });
+      case 'slotInfo':
+        return withDb(db => slotAudio(db, db.slots.some(s => s.tabId === (sender.tab && sender.tab.id))));
+      case 'soundBlocked':
+        return withDb(db => {
+          addLog(db, `${m.login || 'Слот'}: Chrome не дозволив звук без кліку — грає без звуку. ` +
+            'Клікніть один раз по плеєру у вікні слота.');
         });
       case 'claimed':
         return withDb(db => {

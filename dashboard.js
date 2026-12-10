@@ -208,7 +208,7 @@ const SETTINGS_UI = [
   ['unknownCost', 'Ціна, якщо невідома', 'number', 0, 100000, 50],
   ['priorLiveHours', 'Год/тижд, поки мало статистики', 'number', 0, 100, 1],
   ['yieldToMyTabs', 'Звільняти слот, коли я дивлюсь стрім сам', 'checkbox'],
-  ['muteSlots', 'Вимикати звук у слотах', 'checkbox'],
+  ['slotVolume', 'Гучність у слотах, % (0 — без звуку)', 'number', 0, 100, 1],
   ['notifyReady', 'Сповіщати, коли вистачає на розпис', 'checkbox'],
   ['notifySwitch', 'Сповіщати про кожне перемикання', 'checkbox'],
   ['rewardRegex', 'Слова для пошуку нагороди (RegExp)', 'text']

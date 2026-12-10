@@ -1,0 +1,18 @@
+{
+  "manifest_version": 3,
+  "name": "Twitch Autograph Farmer",
+  "version": "2.2",
+  "description": "Збирає бали каналів на Twitch для розписів у Steam: чекліст, пріоритети, автоперемикання 2 слотів, бонуси та стріки.",
+  "icons": { "16": "icons/icon16.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
+  "action": { "default_title": "Twitch Autograph Farmer", "default_icon": { "16": "icons/icon16.png", "48": "icons/icon48.png" } },
+  "background": { "service_worker": "background.js" },
+  "permissions": ["storage", "alarms", "tabs", "cookies", "notifications"],
+  "host_permissions": ["https://www.twitch.tv/*", "https://gql.twitch.tv/*"],
+  "content_scripts": [
+    {
+      "matches": ["https://www.twitch.tv/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

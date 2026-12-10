@@ -1,0 +1,128 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<title>Twitch Autograph Farmer</title>
+<link rel="icon" href="icons/icon48.png">
+<style>
+  :root { --bg:#0e0e10; --panel:#18181b; --line:#2f2f35; --text:#efeff1; --muted:#adadb8; --accent:#9147ff; --ok:#00c853; --warn:#ffb300; --bad:#ff4f4f; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--text); }
+  header { display:flex; align-items:center; gap:12px; padding:14px 20px; border-bottom:1px solid var(--line); position:sticky; top:0; background:var(--bg); z-index:2; flex-wrap:wrap; }
+  header h1 { font-size:18px; margin:0 12px 0 0; }
+  main { padding:16px 20px 40px; max-width:1400px; }
+  button { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:6px 12px; cursor:pointer; font:inherit; }
+  button:hover { border-color:var(--accent); }
+  button.primary { background:var(--accent); border-color:var(--accent); }
+  button.danger { background:#3a1517; border-color:var(--bad); }
+  input, select { background:var(--panel); color:var(--text); border:1px solid var(--line); border-radius:6px; padding:4px 6px; font:inherit; }
+  .muted { color:var(--muted); }
+  .pill { display:inline-block; padding:2px 8px; border-radius:99px; background:var(--panel); border:1px solid var(--line); font-size:12px; }
+  .pill.on { border-color:var(--ok); color:var(--ok); }
+  .grid { display:grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap:12px; margin-bottom:16px; }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px 14px; }
+  .card h3 { margin:0 0 8px; font-size:14px; color:var(--muted); font-weight:600; }
+  .warn { color:var(--warn); } .bad { color:var(--bad); } .ok { color:var(--ok); }
+  .toolbar { display:flex; gap:8px; align-items:center; margin:8px 0 10px; flex-wrap:wrap; }
+  .tabs button.active { border-color:var(--accent); background:#2a1f42; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:middle; }
+  th { color:var(--muted); font-weight:600; font-size:12px; position:sticky; top:62px; background:var(--bg); cursor:pointer; user-select:none; }
+  tr.m-streak td { opacity:.7; }
+  tr.m-ignore td { opacity:.35; }
+  tr.m-farm td:first-child { box-shadow: inset 3px 0 0 #ffb300; }
+  select.mode { width:150px; }
+  tr.ready td { background:#0f2a18; }
+  .ch { display:flex; align-items:center; gap:8px; }
+  .ch img { width:26px; height:26px; border-radius:50%; }
+  .dot { width:8px; height:8px; border-radius:50%; background:#555; display:inline-block; flex:none; }
+  .dot.live { background:#eb0400; box-shadow:0 0 6px #eb0400; }
+  .bar { width:110px; height:8px; background:#2f2f35; border-radius:4px; overflow:hidden; }
+  .bar > i { display:block; height:100%; background:var(--accent); }
+  .bar.full > i { background:var(--ok); }
+  td.num { text-align:right; font-variant-numeric: tabular-nums; }
+  select.reward { max-width:240px; }
+  input.cost { width:80px; }
+  .slot { display:flex; justify-content:space-between; gap:8px; padding:6px 0; border-bottom:1px dashed var(--line); }
+  .slot:last-child { border:none; }
+  .log { max-height:180px; overflow:auto; font-size:12px; }
+  details summary { cursor:pointer; color:var(--muted); margin:16px 0 8px; }
+  .settings { display:grid; grid-template-columns: repeat(auto-fit, minmax(300px,1fr)); gap:8px 20px; }
+  .settings label { display:flex; justify-content:space-between; gap:10px; align-items:center; }
+  .settings input[type=number] { width:90px; }
+  .settings input[type=text] { width:100%; }
+  .help { font-size:12px; color:var(--muted); }
+  a { color:#bf94ff; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🖊️ Twitch Autograph Farmer</h1>
+  <span id="runState" class="pill">…</span>
+  <button id="startBtn" class="primary">▶ Старт</button>
+  <button id="stopBtn" class="danger">■ Стоп</button>
+  <button id="refreshBtn">⟳ Оновити зараз</button>
+  <span id="summary" class="muted"></span>
+</header>
+<main>
+  <div class="grid">
+    <div class="card"><h3>Слоти</h3><div id="slots"></div><div id="warnings"></div></div>
+    <div class="card"><h3>Наступні кандидати</h3><div id="cands" class="log"></div></div>
+    <div class="card"><h3>Журнал</h3><div id="log" class="log"></div></div>
+  </div>
+
+  <div class="toolbar tabs" id="filters">
+    <button data-f="goal" class="active">🎯 Розписи</button>
+    <button data-f="streak">✅ Розпис є · стрік</button>
+    <button data-f="farm">💰 Набір балів</button>
+    <button data-f="live">🔴 Зараз у лайві</button>
+    <button data-f="ignore">🚫 Ігнор</button>
+    <button data-f="all">Усі</button>
+    <input id="search" placeholder="Пошук каналу…" style="margin-left:8px; width:180px">
+    <span style="flex:1"></span>
+    <input id="addLogin" placeholder="логін або посилання" style="width:180px">
+    <button id="addBtn">+ Додати канал</button>
+  </div>
+
+  <table>
+    <thead><tr>
+      <th data-s="mode">Режим</th>
+      <th data-s="name">Канал</th>
+      <th data-s="reward">Нагорода (розпис)</th>
+      <th data-s="cost" title="Ціна розпису; для «набору балів» — необов'язкова ціль">Ціна / ціль</th>
+      <th data-s="balance">Баланс</th>
+      <th data-s="progress">Прогрес</th>
+      <th data-s="remaining">Ще треба</th>
+      <th data-s="L" title="Скільки годин на тиждень канал у лайві (вивчається автоматично)">Год/тижд</th>
+      <th data-s="eta" title="Орієнтовно: днів до розпису, якщо дивитись кожен його стрім">≈ Днів</th>
+      <th data-s="score">Пріоритет</th>
+    </tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+
+  <details>
+    <summary>⚙️ Налаштування</summary>
+    <div class="settings" id="settings"></div>
+    <p class="help">
+      <b>Як рахується пріоритет:</b> H = (ціна − баланс) / балів за годину — скільки годин перегляду ще треба.
+      Рідкісність = медіана «год/тижд» усіх каналів / «год/тижд» цього каналу (0.5…4).
+      Пріоритет = рідкісність / H. Майже готові розписи і рідкісні стрімери йдуть першими.
+      ×«множник стріку», якщо на поточному стрімі ще не набрано хвилин для стріку; ×0.5, якщо ціна невідома.<br>
+      <b>Режими:</b> 🎯 розпис — збираємо на нагороду; ✅ розпис є — канал займає слот лише на «хвилин для стріку» кожного стріму;
+      💰 набір балів — пріоритет як у розпису, до якого ще «год для набору балів» (рідкісні стрімери вище), а якщо в «Ціна / ціль» вказати число,
+      після його досягнення лишається тільки стрік; 🚫 ігнор — не дивимось.
+      Слот не перемикається раніше ніж через «мін. хвилин на каналі» і лише якщо новий кандидат кращий у «коефіцієнт перемикання» разів.
+    </p>
+    <div class="toolbar">
+      <button id="exportJson">⬇ Експорт JSON (резервна копія)</button>
+      <label class="pill" style="cursor:pointer">⬆ Імпорт JSON <input id="importJson" type="file" accept=".json" hidden></label>
+      <button id="exportCsv">⬇ CSV для таблиці</button>
+      <button id="resetRate">Скинути виміряну швидкість</button>
+    </div>
+    <div id="diag" class="help"></div>
+  </details>
+</main>
+<script src="logic.js"></script>
+<script src="dashboard.js"></script>
+</body>
+</html>

@@ -9,9 +9,16 @@ The dashboard UI is in Ukrainian.
 ## Features
 
 - Checklist of followed channels with the autograph reward, its cost, your balance, and progress.
-- Per-channel flags: **✅ autograph obtained** and **🔥 keep streak** (works for channels without an autograph reward).
-- Automatic priority: nearly finished autographs and rarely live streamers go first; pending streaks go before everything.
-- Up to 2 watch slots, each in its own small window at low volume (1% by default), switched automatically.
+- A category per channel:
+  - **🔥 Streak only**: no autograph, just keep the watch streak.
+  - **🎯 Autograph**: collect points for the autograph.
+  - **✅ Autograph obtained · streak**: just keep the watch streak.
+  - **💰 Autograph obtained · giveaway points**: keep collecting points (optional target in the cost field).
+  - **🚫 Ignore**: never watched automatically (watch it yourself when you like).
+- Optional **🔥 Streak** checkbox for 🎯 and 💰 channels.
+- Automatic priority: a pending streak always goes first (10 minutes per stream by default), then the slot moves on.
+  Among the rest, nearly finished autographs and rarely live streamers go first.
+- Up to 2 watch slots, each in its own maximized window at low volume (1% by default), switched automatically.
 - Auto-claims bonus chests and accepts the mature-content prompt.
 - Notifications when you have enough points for an autograph.
 - JSON backup/restore and CSV export.
@@ -35,7 +42,8 @@ The dashboard UI is in Ukrainian.
 
 ## Usage tips
 
-- Leave the slot windows open and not minimized; Chrome slows down hidden tabs and Twitch may stop counting.
+- The dashboard does not need to stay open; it only shows the state. The slot windows must stay open
+  (not minimized if possible) — Chrome slows down hidden tabs and Twitch may stop counting.
 - If the journal says Chrome blocked the sound, click the player once in the slot window.
 - Watch at most 2 streams at once (slots plus your own tabs) — Twitch may not count any of them otherwise.
   With **"Звільняти слот, коли я дивлюсь стрім сам"** on, the extension frees a slot when you watch a stream yourself.

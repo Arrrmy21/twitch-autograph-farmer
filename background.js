@@ -1,5 +1,5 @@
 importScripts('logic.js');
-const { DEFAULT_SETTINGS, MODES, modeOf, migrateChannel, loginFromUrl, dayKey, goalCost, computeCandidates } = self.TAF;
+const { DEFAULT_SETTINGS, MODES, modeOf, migrateChannel, migrateSettings, loginFromUrl, dayKey, goalCost, computeCandidates } = self.TAF;
 
 const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko'; // публічний Client-ID вебсайту Twitch
 const LIVE_REFRESH_MS = 110 * 1000;
@@ -23,7 +23,7 @@ async function loadDb() {
   const { db } = await chrome.storage.local.get('db');
   const d = db || {};
   d.settings = { ...DEFAULT_SETTINGS, ...(d.settings || {}) };
-  delete d.settings.muteSlots; // до v2.4 замість slotVolume
+  migrateSettings(d.settings);
   d.channels = d.channels || {};
   d.slots = d.slots || [];
   d.log = d.log || [];
@@ -41,7 +41,7 @@ function ensureChannel(db, login, now) {
       live: false, streamId: null, streamStart: null, game: '',
       balance: null, balanceAt: 0, balanceSrc: null,
       rewards: [], rewardId: null, rewardAuto: true, manualCost: null, pointsEnabled: null,
-      mode: 'goal', gotAutograph: false, keepStreak: false, readyNotified: false,
+      mode: 'goal', keepStreak: false, readyNotified: false,
       firstSeen: now, liveDays: {}, lastLiveCheck: 0, watch: {}, rate: { earned: 0, minutes: 0 },
       chests: 0, detailsAt: 0
     };
@@ -248,7 +248,7 @@ async function refreshFollows(db, now, force) {
     for (const ch of Object.values(db.channels)) if (!seen.has(ch.login)) ch.followed = false;
     // відписались і не додавали вручну — прибираємо, якщо немає ручних позначок
     for (const ch of Object.values(db.channels)) {
-      if (!ch.followed && !ch.manual && modeOf(ch) === 'goal' && !ch.manualCost && !ch.gotAutograph && !ch.keepStreak) delete db.channels[ch.login];
+      if (!ch.followed && !ch.manual && modeOf(ch) === 'goal' && !ch.manualCost && !ch.keepStreak) delete db.channels[ch.login];
     }
   }
   db.followsCount = follows.length;
@@ -318,7 +318,7 @@ async function setSlot(db, i, login, now) {
   if (tab) {
     if (loginFromUrl(tab.url || '') !== login || !login) await chrome.tabs.update(tab.id, { url, muted: db.settings.slotVolume <= 0 });
   } else if (login) {
-    const w = await chrome.windows.create({ url, focused: false, type: 'normal', ...slotWindowBounds(i) });
+    const w = await openSlotWindow({ url });
     sl.tabId = w.tabs[0].id;
     if (db.settings.slotVolume <= 0) await chrome.tabs.update(sl.tabId, { muted: true });
   } else {
@@ -334,9 +334,12 @@ async function setSlot(db, i, login, now) {
 }
 
 // Фонову вкладку Chrome пригальмовує, заморожує або вивантажує, і Twitch перестає зараховувати перегляд,
-// тому кожен слот — окреме невелике вікно, де стрім є єдиною (отже, видимою) вкладкою.
-function slotWindowBounds(i) {
-  return { width: 520, height: 340, left: 20 + i * 540, top: 20 };
+// тому кожен слот — окреме розгорнуте вікно, де стрім є єдиною (отже, видимою) вкладкою.
+async function openSlotWindow(props) {
+  const w = await chrome.windows.create({ ...props, focused: false, type: 'normal' });
+  // Chrome не дозволяє створити вікно одразу розгорнутим і без фокусу, тому розгортаємо окремо
+  try { await chrome.windows.update(w.id, { state: 'maximized' }); } catch { /* вікно вже закрили */ }
+  return w;
 }
 
 // Перевіряє, що вкладка слота існує і показує потрібний канал (наприклад, після рейду Twitch переводить на інший канал)
@@ -349,7 +352,7 @@ async function ensureSlotTab(db, i) {
   if (neighbours.length > 1) {
     // вкладка слота опинилась серед інших (стара закріплена вкладка до v2.4 або перетягнута) — виносимо в окреме вікно
     if (tab.pinned) await chrome.tabs.update(tab.id, { pinned: false });
-    await chrome.windows.create({ tabId: tab.id, focused: false, type: 'normal', ...slotWindowBounds(i) });
+    await openSlotWindow({ tabId: tab.id });
     addLog(db, `Слот ${i + 1}: виніс в окреме вікно`);
   }
   const muted = db.settings.slotVolume <= 0;
@@ -383,14 +386,18 @@ async function manageSlots(db, now) {
   const held = db.slots.map(sl => sl.login).filter(l => l && byLogin[l] && !mine.has(l));
   const final = [];
   for (const l of held) if (targets.includes(l) && final.length < n) final.push(l);
-  // гістерезис: не кидаємо канал, якщо дивимось його недовго або кандидат не набагато кращий
-  for (const sl of db.slots) {
+  // гістерезис: не кидаємо канал, якщо дивимось його недовго або кандидат не набагато кращий.
+  // Сильніші утримані канали перевіряємо першими, щоб поступився найслабший.
+  const scoreOf = sl => (sl.login && byLogin[sl.login] ? byLogin[sl.login].score : -1);
+  for (const sl of [...db.slots].sort((a, b) => scoreOf(b) - scoreOf(a))) {
     const l = sl.login;
     if (!l || !byLogin[l] || mine.has(l) || final.includes(l) || final.length >= n) continue;
     const dwell = (now - (sl.since || 0)) / 60000;
     const challengers = targets.filter(t => !final.includes(t) && !held.includes(t));
     const weakest = challengers[challengers.length - 1];
-    const keep = !weakest || dwell < s.minDwellMin || byLogin[weakest].score < byLogin[l].score * s.switchFactor;
+    // стрік не чекає «мін. хвилин на каналі»: стрімер може піти з ефіру раніше
+    const streakCalls = weakest && byLogin[weakest].kind === 'streak' && byLogin[l].kind !== 'streak';
+    const keep = !weakest || (dwell < s.minDwellMin && !streakCalls) || byLogin[weakest].score < byLogin[l].score * s.switchFactor;
     if (keep) {
       final.push(l);
       if (weakest) targets.splice(targets.indexOf(weakest), 1);
@@ -426,7 +433,7 @@ function notifyReady(db) {
   if (!db.settings.notifyReady) return;
   for (const ch of Object.values(db.channels)) {
     const cost = goalCost(ch);
-    if (modeOf(ch) !== 'goal' || ch.gotAutograph || cost == null || typeof ch.balance !== 'number') continue;
+    if (modeOf(ch) !== 'goal' || cost == null || typeof ch.balance !== 'number') continue;
     if (ch.balance >= cost && !ch.readyNotified) {
       ch.readyNotified = true;
       notify('ready-' + ch.login, `Можна забрати розпис: ${ch.name}`,
@@ -512,7 +519,6 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
           if (!ch) return;
           const p = m.patch || {};
           if ('mode' in p && MODES.includes(p.mode)) { ch.mode = p.mode; ch.readyNotified = false; }
-          if ('gotAutograph' in p) { ch.gotAutograph = !!p.gotAutograph; ch.readyNotified = false; }
           if ('keepStreak' in p) ch.keepStreak = !!p.keepStreak;
           if ('manualCost' in p) ch.manualCost = p.manualCost > 0 ? Math.round(p.manualCost) : null;
           if ('rewardId' in p) {
@@ -542,13 +548,12 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
           for (const [login, v] of Object.entries(data.channels || {})) {
             const ch = ensureChannel(db, login, Date.now());
             const imp = migrateChannel({ ...v });
-            if (MODES.includes(v.mode) || v.mode === 'streak' || v.ignored || v.status === 'done') ch.mode = imp.mode;
-            if (imp.gotAutograph || 'gotAutograph' in v) ch.gotAutograph = imp.gotAutograph;
-            if (imp.keepStreak || 'keepStreak' in v) ch.keepStreak = imp.keepStreak;
+            if (v.mode || v.ignored || v.status === 'done') ch.mode = imp.mode;
+            if ('keepStreak' in v) ch.keepStreak = imp.keepStreak;
             if (v.manualCost) ch.manualCost = v.manualCost;
             if (v.manual) ch.manual = true;
           }
-          if (data.settings) db.settings = { ...db.settings, ...data.settings };
+          if (data.settings) db.settings = { ...db.settings, ...migrateSettings({ ...data.settings }) };
         });
       case 'resetRate':
         return withDb(db => { for (const ch of Object.values(db.channels)) ch.rate = { earned: 0, minutes: 0 }; });

@@ -7,9 +7,9 @@ const DEFAULT_SETTINGS = {
   baseRate: 320,         // балів/год без підписки: 10 за 5 хв (120) + сундук 50 кожні 15 хв (200)
   minDwellMin: 15,       // мінімум хвилин на каналі перед перемиканням (щоб не втрачати таймер сундука)
   switchFactor: 1.3,     // перемикатись, лише якщо кандидат має пріоритет у 1.3+ рази вищий
-  streakMinutes: 15,     // скільки хвилин дивитись кожен стрім, щоб зарахувався стрік (Twitch: ~10 хв)
+  streakMinutes: 10,     // скільки хвилин дивитись кожен стрім, щоб зарахувався стрік (Twitch: ~10 хв)
   farmHours: 20,         // «набір балів» важить як розпис, до якого ще стільки годин перегляду (менше = вищий пріоритет)
-  streakPriority: 10,    // пріоритет каналу з галкою «Стрік», поки стрік не набрано (для порівняння: ~1.0 = розпис за 1 год при середній частоті стрімів)
+  streakPriority: 10,    // пріоритет стріку, поки він не набраний (для порівняння: ~1.0 = розпис за 1 год при середній частоті стрімів)
   streakBoost: 1.5,      // множник пріоритету каналу, де на поточному стрімі стрік ще не зараховано
   unknownCost: 1500,     // ціна-припущення, якщо нагороду не знайдено і ціну не вказано
   priorLiveHours: 10,    // припущення "годин стріму на тиждень", поки статистики ще мало
@@ -40,25 +40,46 @@ function dayKey(ts) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
-// Режим каналу: goal — збираю на розпис; farm — набір балів (розіграші, прогнози) без конкретної ціни;
-// ignore — не дивитись. Незалежно від режиму: gotAutograph — розпис уже отримано, keepStreak — тримати стрік.
-const MODES = ['goal', 'farm', 'ignore'];
+// Категорія каналу:
+//   streakOnly — розпису нема, тільки стрік;   goal — збираю на розпис;
+//   done       — розпис є, тільки стрік;        farm — розпис є, бали на розіграші (необов'язкова ціль у «Ціні»);
+//   ignore     — не дивитись (дивлюсь сам, коли захочу).
+// keepStreak — галка «Стрік» для goal/farm; у streakOnly/done стрік завжди.
+const MODES = ['streakOnly', 'goal', 'done', 'farm', 'ignore'];
+const STREAK_MODES = ['streakOnly', 'done'];
 function modeOf(ch) {
   if (MODES.includes(ch.mode)) return ch.mode;
+  if (ch.mode === 'streak') return 'done'; // до v2.3 'streak' означав «розпис є»
   if (ch.ignored) return 'ignore';
+  if (ch.status === 'done') return 'done';
   return 'goal';
 }
 
-// До v2.3 «розпис є» був окремим режимом 'streak' (а ще раніше — status: 'done')
+function wantsStreak(ch) {
+  const mode = modeOf(ch);
+  return STREAK_MODES.includes(mode) || (mode !== 'ignore' && !!ch.keepStreak);
+}
+
 function migrateChannel(ch) {
-  if (ch.mode === 'streak' || (!MODES.includes(ch.mode) && !ch.ignored && ch.status === 'done')) {
-    ch.gotAutograph = true;
-    ch.keepStreak = true;
+  if ('gotAutograph' in ch) { // v2.3: розпис отримано було окремою галкою
+    if (ch.gotAutograph && ch.mode === 'goal') ch.mode = ch.keepStreak ? 'done' : 'ignore';
+    delete ch.gotAutograph;
   }
   ch.mode = modeOf(ch);
-  ch.gotAutograph = !!ch.gotAutograph;
   ch.keepStreak = !!ch.keepStreak;
   return ch;
+}
+
+// Разові зміни збережених налаштувань: старі типові значення, які користувач не міняв, переводимо на нові
+const SETTINGS_VERSION = 2;
+function migrateSettings(s) {
+  if ((s.settingsVersion || 0) < 2) {
+    if (s.streakMinutes === 15) s.streakMinutes = 10;
+    if (s.streakPriority === 0.3) s.streakPriority = 10;
+    delete s.muteSlots;
+  }
+  s.settingsVersion = SETTINGS_VERSION;
+  return s;
 }
 
 function goalCost(ch) {
@@ -86,7 +107,7 @@ function liveHoursPerWeek(ch, now, prior) {
 function referenceLiveHours(db, now) {
   const s = db.settings;
   const Ls = Object.values(db.channels)
-    .filter(ch => (modeOf(ch) === 'farm' || (modeOf(ch) === 'goal' && !ch.gotAutograph)) && ch.pointsEnabled !== false)
+    .filter(ch => ['goal', 'farm'].includes(modeOf(ch)) && ch.pointsEnabled !== false)
     .map(ch => liveHoursPerWeek(ch, now, s.priorLiveHours))
     .sort((a, b) => a - b);
   return Ls.length ? Math.max(1, Ls[Math.floor(Ls.length / 2)]) : s.priorLiveHours;
@@ -104,11 +125,12 @@ function referenceLiveHours(db, now) {
   до отримання), а рідкісні стрімери отримують пріоритет, коли вони нарешті в ефірі.
   ×streakBoost — якщо на поточному стрімі стрік ще не зараховано (бонус до +450).
   ×0.5 — якщо ціна невідома.
-  «Розпис отримано»: у режимі «розпис» бали на нього більше не збираються.
-  Режим «набір балів»: як розпис, до якого ще farmHours годин: scarcity / farmHours (×streakBoost).
+  «Бали на розіграш»: як розпис, до якого ще farmHours годин: scarcity / farmHours (×streakBoost).
     Якщо вказано ціль у полі «Ціна» і баланс її досяг — бали більше не збираються.
-  Галка «Стрік»: поки на поточному стрімі стрік не набрано, пріоритет щонайменше streakPriority —
-    стрік беремо першим, бо стрімер може піти з ефіру раніше, ніж до нього дійде черга.
+  «Тільки стрік» і «розпис є · стрік»: бали не збираються, лише стрік.
+  Стрік (ці дві категорії або галка «Стрік»): поки на поточному стрімі стрік не набрано, пріоритет
+    щонайменше streakPriority — стрік беремо першим, бо стрімер може піти з ефіру раніше, ніж до нього
+    дійде черга; після стріку слот переходить до наступного за пріоритетом.
   Офлайн-канали пріоритету не мають (дивитись нічого).
 */
 function channelInfo(db, ch, now, Lref) {
@@ -125,9 +147,10 @@ function channelInfo(db, ch, now, Lref) {
   info.mode = mode;
   if (mode === 'ignore') { info.reason = 'ігнорується'; return info; }
 
-  pointsPriority(s, ch, info, Lref);
+  if (mode === 'goal' || mode === 'farm') pointsPriority(s, ch, info, Lref);
+  else info.reason = mode === 'done' ? 'розпис є' : 'розпису нема';
 
-  if (ch.keepStreak && streakPending && s.streakPriority > info.score) {
+  if (wantsStreak(ch) && streakPending && s.streakPriority > info.score) {
     const left = `стрік: ще ${Math.ceil(s.streakMinutes - watched)} хв`;
     info.reason = info.reason ? `${left} (далі: ${info.reason})` : left;
     info.kind = 'streak';
@@ -139,7 +162,6 @@ function channelInfo(db, ch, now, Lref) {
 
 function pointsPriority(s, ch, info, Lref) {
   const { cost, balance: bal, rate, L, streakPending } = info;
-  if (info.mode === 'goal' && ch.gotAutograph) { info.reason = 'розпис отримано'; return; }
   if (ch.pointsEnabled === false) { info.reason = 'бали каналу вимкнено'; return; }
   const scarcityOf = () => Math.min(4, Math.max(0.5, Lref / Math.max(L, 0.1)));
 
@@ -150,7 +172,7 @@ function pointsPriority(s, ch, info, Lref) {
     info.scarcity = scarcity;
     if (target) { info.remaining = Math.max(0, target - (bal || 0)); info.hours = info.remaining / rate; }
     let score = scarcity / s.farmHours;
-    const notes = ['набір балів', `рідкісність ×${scarcity.toFixed(1)}`];
+    const notes = ['бали на розіграш', `рідкісність ×${scarcity.toFixed(1)}`];
     if (streakPending) { score *= s.streakBoost; notes.push('стрік ще не зараховано'); }
     info.kind = 'farm';
     info.score = score;
@@ -193,7 +215,7 @@ function computeCandidates(db, now) {
 }
 
 if (typeof self !== 'undefined') {
-  self.TAF = { DEFAULT_SETTINGS, MODES, modeOf, migrateChannel, RESERVED_PATHS, loginFromUrl, dayKey, goalCost, measuredRate, liveHoursPerWeek,
+  self.TAF = { DEFAULT_SETTINGS, MODES, STREAK_MODES, modeOf, wantsStreak, migrateChannel, migrateSettings, RESERVED_PATHS, loginFromUrl, dayKey, goalCost, measuredRate, liveHoursPerWeek,
     referenceLiveHours, channelInfo, computeCandidates };
 }
 })();

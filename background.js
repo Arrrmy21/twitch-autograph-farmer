@@ -335,11 +335,9 @@ async function setSlot(db, i, login, now) {
 
 // Фонову вкладку Chrome пригальмовує, заморожує або вивантажує, і Twitch перестає зараховувати перегляд,
 // тому кожен слот — окреме розгорнуте вікно, де стрім є єдиною (отже, видимою) вкладкою.
+// Вікно, відкрите у фоні, Twitch не прогружає (чорний екран), доки його не відкриють, тому нове вікно — зверху.
 async function openSlotWindow(props) {
-  const w = await chrome.windows.create({ ...props, focused: false, type: 'normal' });
-  // Chrome не дозволяє створити вікно одразу розгорнутим і без фокусу, тому розгортаємо окремо
-  try { await chrome.windows.update(w.id, { state: 'maximized' }); } catch { /* вікно вже закрили */ }
-  return w;
+  return chrome.windows.create({ ...props, focused: true, state: 'maximized', type: 'normal' });
 }
 
 // Перевіряє, що вкладка слота існує і показує потрібний канал (наприклад, після рейду Twitch переводить на інший канал)

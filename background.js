@@ -316,7 +316,10 @@ async function setSlot(db, i, login, now) {
   const url = login ? `https://www.twitch.tv/${login}` : 'about:blank';
   const tab = await tabAlive(sl.tabId);
   if (tab) {
-    if (loginFromUrl(tab.url || '') !== login || !login) await chrome.tabs.update(tab.id, { url, muted: db.settings.slotVolume <= 0 });
+    if (loginFromUrl(tab.url || '') !== login || !login) {
+      await chrome.tabs.update(tab.id, { url, muted: db.settings.slotVolume <= 0 });
+      if (login) await showSlotWindow(tab.id);
+    }
   } else if (login) {
     const w = await openSlotWindow({ url });
     sl.tabId = w.tabs[0].id;
@@ -335,9 +338,26 @@ async function setSlot(db, i, login, now) {
 
 // Фонову вкладку Chrome пригальмовує, заморожує або вивантажує, і Twitch перестає зараховувати перегляд,
 // тому кожен слот — окреме розгорнуте вікно, де стрім є єдиною (отже, видимою) вкладкою.
-// Вікно, відкрите у фоні, Twitch не прогружає (чорний екран), доки його не відкриють, тому нове вікно — зверху.
+// Вікно у фоні Twitch не прогружає (чорний екран), доки його не відкриють, тому вікно з новим стрімером — зверху.
+// Між показами вікон — пауза, щоб попереднє встигло прогрузитись, поки воно ще зверху.
+const WINDOW_GAP_MS = 5000;
+let lastWindowShown = 0;
+async function waitWindowGap() {
+  const wait = lastWindowShown + WINDOW_GAP_MS - Date.now();
+  if (wait > 0) await new Promise(r => setTimeout(r, wait));
+  lastWindowShown = Date.now();
+}
+
 async function openSlotWindow(props) {
+  await waitWindowGap();
   return chrome.windows.create({ ...props, focused: true, state: 'maximized', type: 'normal' });
+}
+
+async function showSlotWindow(tabId) {
+  const tab = await tabAlive(tabId);
+  if (!tab) return;
+  await waitWindowGap();
+  try { await chrome.windows.update(tab.windowId, { focused: true, state: 'maximized' }); } catch { /* вікно вже закрили */ }
 }
 
 // Перевіряє, що вкладка слота існує і показує потрібний канал (наприклад, після рейду Twitch переводить на інший канал)
@@ -357,6 +377,7 @@ async function ensureSlotTab(db, i) {
   if (!!(tab.mutedInfo && tab.mutedInfo.muted) !== muted) await chrome.tabs.update(tab.id, { muted });
   if (tab.status === 'complete' && loginFromUrl(tab.url || '') !== sl.login) {
     await chrome.tabs.update(tab.id, { url: `https://www.twitch.tv/${sl.login}` });
+    await showSlotWindow(tab.id);
     addLog(db, `Слот ${i + 1}: повернув на ${sl.login} (вкладку перевело на інший канал)`);
   }
 }

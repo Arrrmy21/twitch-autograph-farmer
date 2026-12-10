@@ -29,7 +29,6 @@
   th, td { padding:6px 8px; border-bottom:1px solid var(--line); text-align:left; vertical-align:middle; }
   th { color:var(--muted); font-weight:600; font-size:12px; position:sticky; top:62px; background:var(--bg); cursor:pointer; user-select:none; }
   tr.m-done td { opacity:.7; }
-  td.chk { text-align:center; }
   tr.m-ignore td { opacity:.35; }
   tr.m-farm td:first-child { box-shadow: inset 3px 0 0 #ffb300; }
   select.mode { width:230px; }
@@ -68,6 +67,7 @@
 <main>
   <div class="grid">
     <div class="card"><h3>Слоти</h3><div id="slots"></div><div id="warnings"></div></div>
+    <div class="card"><h3>🔥 Стріки зараз</h3><div id="streaks" class="log"></div></div>
     <div class="card"><h3>Наступні кандидати</h3><div id="cands" class="log"></div></div>
     <div class="card"><h3>Журнал</h3><div id="log" class="log"></div></div>
   </div>
@@ -77,7 +77,6 @@
     <button data-f="streakOnly">🔥 Тільки стрік</button>
     <button data-f="done">✅ Розпис є · стрік</button>
     <button data-f="farm">💰 Бали на розіграш</button>
-    <button data-f="streak" title="Усі канали, де тримаємо стрік">Зі стріком</button>
     <button data-f="live">🔴 Зараз у лайві</button>
     <button data-f="ignore">🚫 Ігнор</button>
     <button data-f="all">Усі</button>
@@ -90,7 +89,6 @@
   <table>
     <thead><tr>
       <th data-s="mode">Категорія</th>
-      <th data-s="streak" title="Тримати стрік: поки на поточному стрімі стрік не набрано, канал іде першим">🔥 Стрік</th>
       <th data-s="name">Канал</th>
       <th data-s="reward">Нагорода (розпис)</th>
       <th data-s="cost" title="Ціна розпису; для «набору балів» — необов'язкова ціль">Ціна / ціль</th>
@@ -117,9 +115,10 @@
       🎯 розпис — збираємо на нагороду; ✅ розпис є · стрік — як «тільки стрік»;
       💰 розпис є · бали на розіграш — пріоритет як у розпису, до якого ще «год для набору балів» (рідкісні стрімери вище),
       а якщо в «Ціна / ціль» вказати число, після його досягнення бали не збираються; 🚫 ігнор — не дивимось (дивлюсь сам).<br>
-      <b>Стрік</b> (🔥 і ✅ — завжди, 🎯 і 💰 — за галкою «🔥 Стрік»): поки на поточному стрімі не набрано «хвилин для стріку»,
+      <b>Стрік</b> — на всіх каналах, крім 🚫: поки на поточному стрімі не набрано «хвилин для стріку»,
       пріоритет каналу щонайменше «пріоритет стріку» (типово 10 — вище за майже будь-який розпис), тож стрік береться першим,
-      а після нього слот переходить до наступного каналу.
+      а після нього слот переходить до наступного каналу. Якщо стрік уже отримано деінде (телефон, інший браузер) —
+      поставте «вже є» у картці «🔥 Стріки зараз» або в рядку каналу; відмітка діє до наступного стріму.
       Слот не перемикається раніше ніж через «мін. хвилин на каналі» і лише якщо новий кандидат кращий у «коефіцієнт перемикання» разів.
     </p>
     <div class="toolbar">

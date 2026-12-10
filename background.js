@@ -41,7 +41,7 @@ function ensureChannel(db, login, now) {
       live: false, streamId: null, streamStart: null, game: '',
       balance: null, balanceAt: 0, balanceSrc: null,
       rewards: [], rewardId: null, rewardAuto: true, manualCost: null, pointsEnabled: null,
-      mode: 'goal', keepStreak: false, readyNotified: false,
+      mode: 'goal', streakDoneStream: null, readyNotified: false,
       firstSeen: now, liveDays: {}, lastLiveCheck: 0, watch: {}, rate: { earned: 0, minutes: 0 },
       chests: 0, detailsAt: 0
     };
@@ -248,7 +248,7 @@ async function refreshFollows(db, now, force) {
     for (const ch of Object.values(db.channels)) if (!seen.has(ch.login)) ch.followed = false;
     // відписались і не додавали вручну — прибираємо, якщо немає ручних позначок
     for (const ch of Object.values(db.channels)) {
-      if (!ch.followed && !ch.manual && modeOf(ch) === 'goal' && !ch.manualCost && !ch.keepStreak) delete db.channels[ch.login];
+      if (!ch.followed && !ch.manual && modeOf(ch) === 'goal' && !ch.manualCost) delete db.channels[ch.login];
     }
   }
   db.followsCount = follows.length;
@@ -538,7 +538,7 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
           if (!ch) return;
           const p = m.patch || {};
           if ('mode' in p && MODES.includes(p.mode)) { ch.mode = p.mode; ch.readyNotified = false; }
-          if ('keepStreak' in p) ch.keepStreak = !!p.keepStreak;
+          if ('streakDone' in p) ch.streakDoneStream = p.streakDone && ch.live && ch.streamId ? ch.streamId : null;
           if ('manualCost' in p) ch.manualCost = p.manualCost > 0 ? Math.round(p.manualCost) : null;
           if ('rewardId' in p) {
             if (p.rewardId) { ch.rewardId = p.rewardId; ch.rewardAuto = false; }
@@ -568,7 +568,6 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
             const ch = ensureChannel(db, login, Date.now());
             const imp = migrateChannel({ ...v });
             if (v.mode || v.ignored || v.status === 'done') ch.mode = imp.mode;
-            if ('keepStreak' in v) ch.keepStreak = imp.keepStreak;
             if (v.manualCost) ch.manualCost = v.manualCost;
             if (v.manual) ch.manual = true;
           }

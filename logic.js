@@ -44,9 +44,9 @@ function dayKey(ts) {
 //   streakOnly — розпису нема, тільки стрік;   goal — збираю на розпис;
 //   done       — розпис є, тільки стрік;        farm — розпис є, бали на розіграші (необов'язкова ціль у «Ціні»);
 //   ignore     — не дивитись (дивлюсь сам, коли захочу).
-// keepStreak — галка «Стрік» для goal/farm; у streakOnly/done стрік завжди.
+// Стрік тримаємо на всіх каналах, крім ignore. streakDoneStream — id стріму, на якому користувач сам
+// відмітив стрік як уже отриманий (наприклад, дивився з телефона); з новим стрімом відмітка перестає діяти.
 const MODES = ['streakOnly', 'goal', 'done', 'farm', 'ignore'];
-const STREAK_MODES = ['streakOnly', 'done'];
 function modeOf(ch) {
   if (MODES.includes(ch.mode)) return ch.mode;
   if (ch.mode === 'streak') return 'done'; // до v2.3 'streak' означав «розпис є»
@@ -56,8 +56,11 @@ function modeOf(ch) {
 }
 
 function wantsStreak(ch) {
-  const mode = modeOf(ch);
-  return STREAK_MODES.includes(mode) || (mode !== 'ignore' && !!ch.keepStreak);
+  return modeOf(ch) !== 'ignore';
+}
+
+function streakMarked(ch) {
+  return !!ch.streamId && ch.streakDoneStream === ch.streamId;
 }
 
 function migrateChannel(ch) {
@@ -66,7 +69,7 @@ function migrateChannel(ch) {
     delete ch.gotAutograph;
   }
   ch.mode = modeOf(ch);
-  ch.keepStreak = !!ch.keepStreak;
+  delete ch.keepStreak; // v2.4: галка «Стрік» — тепер стрік на всіх каналах, крім ignore
   return ch;
 }
 
@@ -128,7 +131,7 @@ function referenceLiveHours(db, now) {
   «Бали на розіграш»: як розпис, до якого ще farmHours годин: scarcity / farmHours (×streakBoost).
     Якщо вказано ціль у полі «Ціна» і баланс її досяг — бали більше не збираються.
   «Тільки стрік» і «розпис є · стрік»: бали не збираються, лише стрік.
-  Стрік (ці дві категорії або галка «Стрік»): поки на поточному стрімі стрік не набрано, пріоритет
+  Стрік (усі категорії, крім «ігнор»): поки на поточному стрімі стрік не набрано і не відмічено «вже є», пріоритет
     щонайменше streakPriority — стрік беремо першим, бо стрімер може піти з ефіру раніше, ніж до нього
     дійде черга; після стріку слот переходить до наступного за пріоритетом.
   Офлайн-канали пріоритету не мають (дивитись нічого).
@@ -140,8 +143,9 @@ function channelInfo(db, ch, now, Lref) {
   const rate = measuredRate(ch) || s.baseRate;
   const L = liveHoursPerWeek(ch, now, s.priorLiveHours);
   const watched = ch.streamId ? ((ch.watch || {})[ch.streamId] || 0) : 0;
-  const streakPending = !!ch.live && watched < s.streakMinutes;
-  const info = { login: ch.login, cost, balance: bal, rate, L, watched, streakPending, kind: null, score: 0, reason: '' };
+  const marked = streakMarked(ch);
+  const streakPending = !!ch.live && watched < s.streakMinutes && !marked;
+  const info = { login: ch.login, cost, balance: bal, rate, L, watched, streakPending, streakMarked: marked, kind: null, score: 0, reason: '' };
 
   const mode = modeOf(ch);
   info.mode = mode;
@@ -150,7 +154,7 @@ function channelInfo(db, ch, now, Lref) {
   if (mode === 'goal' || mode === 'farm') pointsPriority(s, ch, info, Lref);
   else info.reason = mode === 'done' ? 'розпис є' : 'розпису нема';
 
-  if (wantsStreak(ch) && streakPending && s.streakPriority > info.score) {
+  if (streakPending && s.streakPriority > info.score) {
     const left = `стрік: ще ${Math.ceil(s.streakMinutes - watched)} хв`;
     info.reason = info.reason ? `${left} (далі: ${info.reason})` : left;
     info.kind = 'streak';
@@ -215,7 +219,7 @@ function computeCandidates(db, now) {
 }
 
 if (typeof self !== 'undefined') {
-  self.TAF = { DEFAULT_SETTINGS, MODES, STREAK_MODES, modeOf, wantsStreak, migrateChannel, migrateSettings, RESERVED_PATHS, loginFromUrl, dayKey, goalCost, measuredRate, liveHoursPerWeek,
+  self.TAF = { DEFAULT_SETTINGS, MODES, modeOf, wantsStreak, streakMarked, migrateChannel, migrateSettings, RESERVED_PATHS, loginFromUrl, dayKey, goalCost, measuredRate, liveHoursPerWeek,
     referenceLiveHours, channelInfo, computeCandidates };
 }
 })();

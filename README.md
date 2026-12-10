@@ -15,8 +15,10 @@ The dashboard UI is in Ukrainian.
   - **✅ Autograph obtained · streak**: just keep the watch streak.
   - **💰 Autograph obtained · giveaway points**: keep collecting points (optional target in the cost field).
   - **🚫 Ignore**: never watched automatically (watch it yourself when you like).
-- Optional **🔥 Streak** checkbox for 🎯 and 💰 channels.
-- Automatic priority: a pending streak always goes first (10 minutes per stream by default), then the slot moves on.
+- Automatic priority: every channel except 🚫 gets its watch streak first (10 minutes per stream by default),
+  then the slot moves on.
+- **🔥 Стріки зараз** card: streak progress for live channels, and a **вже є** checkbox to mark a streak
+  you already got elsewhere (phone, another browser). The mark lasts until the streamer's next stream.
   Among the rest, nearly finished autographs and rarely live streamers go first.
 - Up to 2 watch slots, each in its own maximized window at low volume (1% by default), switched automatically.
 - Auto-claims bonus chests and accepts the mature-content prompt.

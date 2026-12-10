@@ -1,4 +1,4 @@
-const { goalCost, measuredRate, channelInfo, referenceLiveHours, modeOf, wantsStreak, migrateChannel, MODES, STREAK_MODES, DEFAULT_SETTINGS } = self.TAF;
+const { goalCost, measuredRate, channelInfo, referenceLiveHours, modeOf, wantsStreak, streakMarked, migrateChannel, MODES, DEFAULT_SETTINGS } = self.TAF;
 const MODE_LABELS = { streakOnly: '🔥 Тільки стрік', goal: '🎯 Розпис', done: '✅ Розпис є · стрік', farm: '💰 Розпис є · бали на розіграш', ignore: '🚫 Ігнор' };
 
 let db = null;
@@ -43,18 +43,17 @@ document.addEventListener('focusout', () => { if (pendingRender) { pendingRender
 
 function render() {
   if (!db) return;
-  renderHeader(); renderSlots(); renderRows(); renderSettings();
+  renderHeader(); renderSlots(); renderStreaks(); renderRows(); renderSettings();
 }
 
 function renderHeader() {
   const chs = Object.values(db.channels);
   const cnt = m => chs.filter(c => modeOf(c) === m).length;
   const todo = cnt('goal'), done = cnt('done') + cnt('farm'), farm = cnt('farm'), streakOnly = cnt('streakOnly');
-  const streak = chs.filter(wantsStreak).length;
   const live = chs.filter(c => c.live && modeOf(c) !== 'ignore').length;
   $('runState').textContent = db.running ? '● працює' : '○ зупинено';
   $('runState').className = 'pill' + (db.running ? ' on' : '');
-  $('summary').textContent = `Розписів потрібно: ${todo} · Отримано: ${done} · Бали на розіграш: ${farm} · Тільки стрік: ${streakOnly} · Зі стріком: ${streak} · У лайві: ${live} · Оновлено ${ago(db.lastOk)}`;
+  $('summary').textContent = `Розписів потрібно: ${todo} · Отримано: ${done} · Бали на розіграш: ${farm} · Тільки стрік: ${streakOnly} · У лайві: ${live} · Оновлено ${ago(db.lastOk)}`;
 }
 
 function renderSlots() {
@@ -88,6 +87,28 @@ function renderSlots() {
   $('log').innerHTML = (db.log || []).map(l => `<div><span class="muted">${new Date(l.t).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}</span> ${esc(l.text)}</div>`).join('');
 }
 
+// Стріки на поточних стрімах: прогрес і відмітка «вже є», якщо стрік отримано не тут (телефон, інший браузер)
+function renderStreaks() {
+  const min = db.settings.streakMinutes;
+  const items = Object.values(db.channels).filter(ch => ch.live && ch.streamId && wantsStreak(ch)).map(ch => {
+    const watched = (ch.watch || {})[ch.streamId] || 0;
+    return { ch, watched, counted: watched >= min, marked: streakMarked(ch) };
+  }).sort((a, b) => ((a.counted || a.marked) - (b.counted || b.marked)) || (b.watched - a.watched) ||
+    (a.ch.name || a.ch.login).localeCompare(b.ch.name || b.ch.login));
+  $('streaks').innerHTML = items.map(({ ch, watched, counted, marked }) => {
+    const state = counted ? '<span class="ok">✓ зараховано</span>'
+      : marked ? '<span class="ok">✓ відмічено</span>'
+      : `${Math.floor(watched)} / ${min} хв`;
+    return `<div class="slot" data-login="${esc(ch.login)}"><div><b>${esc(ch.name || ch.login)}</b> <span class="muted">${state}</span></div>
+      <label class="help"><input type="checkbox" data-a="streakDone" ${counted || marked ? 'checked' : ''} ${counted ? 'disabled' : ''}> вже є</label></div>`;
+  }).join('') || '<div class="muted">Зараз нікому в лайві не потрібен стрік</div>';
+}
+
+$('streaks').addEventListener('change', e => {
+  const row = e.target.closest('[data-login]');
+  if (row && e.target.dataset.a === 'streakDone') send({ type: 'update', login: row.dataset.login, patch: { streakDone: e.target.checked } });
+});
+
 function rowData() {
   const now = Date.now();
   const Lref = referenceLiveHours(db, now);
@@ -96,7 +117,6 @@ function rowData() {
     if (q && !ch.login.includes(q) && !(ch.name || '').toLowerCase().includes(q)) return false;
     if (filter === 'all') return true;
     if (filter === 'live') return ch.live && modeOf(ch) !== 'ignore';
-    if (filter === 'streak') return wantsStreak(ch);
     return modeOf(ch) === filter;
   }).map(ch => {
     const info = channelInfo(db, ch, now, Lref);
@@ -109,7 +129,7 @@ function rowData() {
 function sortRows(rows) {
   const k = sortKey, d = sortDir;
   const val = r => ({
-    mode: MODES.indexOf(modeOf(r.ch)), streak: wantsStreak(r.ch) ? 1 : 0, name: (r.ch.name || r.ch.login).toLowerCase(),
+    mode: MODES.indexOf(modeOf(r.ch)), name: (r.ch.name || r.ch.login).toLowerCase(),
     reward: r.cost == null ? 0 : 1, cost: r.cost ?? -1, balance: r.ch.balance ?? -1, progress: r.progress ?? -1,
     remaining: r.info.remaining ?? 1e12, L: r.info.L, eta: r.info.etaDays ?? 1e9, score: r.info.score
   })[k];
@@ -134,7 +154,9 @@ function renderRows() {
     const mode = modeOf(ch);
     const isGoal = mode === 'goal', isFarm = mode === 'farm';
     const cls = ['m-' + mode, info.ready && isGoal ? 'ready' : ''].join(' ');
-    const streakFixed = STREAK_MODES.includes(mode) || mode === 'ignore';
+    const streakCounted = info.watched >= db.settings.streakMinutes;
+    const streakBox = ch.live && ch.streamId && wantsStreak(ch)
+      ? ` · <label><input type="checkbox" data-a="streakDone" ${streakCounted || info.streakMarked ? 'checked' : ''} ${streakCounted ? 'disabled' : ''}> стрік вже є</label>` : '';
     const modeSel = `<select class="mode" data-a="mode">${Object.entries(MODE_LABELS).map(([k, v]) => `<option value="${k}" ${k === mode ? 'selected' : ''}>${v}</option>`).join('')}</select>`;
     const hoursNote = info.hours != null ? `<div class="help">${info.hours.toFixed(1)} год</div>` : '';
     const remainingCell = isGoal
@@ -146,10 +168,9 @@ function renderRows() {
       `Цей стрім переглянуто: ${Math.round(info.watched)} хв.`;
     return `<tr class="${cls}" data-login="${esc(ch.login)}" title="${esc(title)}">
       <td>${modeSel}</td>
-      <td class="chk"><input type="checkbox" data-a="keepStreak" title="${streakFixed ? 'Задається категорією' : 'Тримати стрік'}" ${wantsStreak(ch) ? 'checked' : ''} ${streakFixed ? 'disabled' : ''}></td>
       <td><div class="ch"><span class="dot ${ch.live ? 'live' : ''}"></span>${ch.avatar ? `<img src="${esc(ch.avatar)}">` : ''}
         <div><a href="https://www.twitch.tv/${esc(ch.login)}" target="_blank">${esc(ch.name || ch.login)}</a>
-        <div class="help">${ch.live ? esc(ch.game || 'у лайві') : ''}${ch.followed ? '' : ' · не у підписках'}${ch.pointsEnabled === false ? ' · бали вимкнено' : ''}</div></div></div></td>
+        <div class="help">${ch.live ? esc(ch.game || 'у лайві') : ''}${ch.followed ? '' : ' · не у підписках'}${ch.pointsEnabled === false ? ' · бали вимкнено' : ''}${streakBox}</div></div></div></td>
       <td><select class="reward" data-a="reward">${opts}</select></td>
       <td><input class="cost" type="number" min="0" step="10" data-a="cost" placeholder="${isFarm ? 'ціль?' : cost != null && !ch.manualCost ? fmt(cost) : 'вручну'}" value="${ch.manualCost || ''}"></td>
       <td class="num">${fmt(ch.balance)}</td>
@@ -159,7 +180,7 @@ function renderRows() {
       <td class="num">${info.etaDays != null && isGoal ? info.etaDays.toFixed(info.etaDays < 10 ? 1 : 0) : '—'}</td>
       <td class="num" title="${esc(info.reason)}">${info.kind ? info.score.toFixed(2) : '<span class="muted">' + esc(info.kind ? '' : (ch.live ? info.reason : 'офлайн')) + '</span>'}</td>
     </tr>`;
-  }).join('') || '<tr><td colspan="11" class="muted">Нічого не знайдено. Якщо список порожній — перевірте, що ви увійшли в Twitch у цьому Chrome, і натисніть «Оновити зараз».</td></tr>';
+  }).join('') || '<tr><td colspan="10" class="muted">Нічого не знайдено. Якщо список порожній — перевірте, що ви увійшли в Twitch у цьому Chrome, і натисніть «Оновити зараз».</td></tr>';
 }
 
 $('rows').addEventListener('change', e => {
@@ -167,7 +188,7 @@ $('rows').addEventListener('change', e => {
   const login = tr.dataset.login, a = e.target.dataset.a;
   const patch = {};
   if (a === 'mode') patch.mode = e.target.value;
-  if (a === 'keepStreak') patch.keepStreak = e.target.checked;
+  if (a === 'streakDone') patch.streakDone = e.target.checked;
   if (a === 'reward') patch.rewardId = e.target.value || null;
   if (a === 'cost') patch.manualCost = parseFloat(e.target.value) || null;
   send({ type: 'update', login, patch });
@@ -243,8 +264,8 @@ function download(name, text, mime) {
 }
 $('exportJson').onclick = () => {
   const channels = {};
-  for (const ch of Object.values(db.channels)) channels[ch.login] = { mode: modeOf(ch), keepStreak: ch.keepStreak, manualCost: ch.manualCost, manual: ch.manual };
-  download('twitch-autographs-backup.json', JSON.stringify({ version: 5, settings: db.settings, channels }, null, 2), 'application/json');
+  for (const ch of Object.values(db.channels)) channels[ch.login] = { mode: modeOf(ch), manualCost: ch.manualCost, manual: ch.manual };
+  download('twitch-autographs-backup.json', JSON.stringify({ version: 6, settings: db.settings, channels }, null, 2), 'application/json');
 };
 $('importJson').onchange = async e => {
   const f = e.target.files[0]; if (!f) return;
@@ -252,11 +273,11 @@ $('importJson').onchange = async e => {
   e.target.value = '';
 };
 $('exportCsv').onclick = () => {
-  const rows = [['channel', 'url', 'mode', 'keep_streak', 'reward', 'cost', 'balance', 'live_hours_week']];
+  const rows = [['channel', 'url', 'mode', 'reward', 'cost', 'balance', 'live_hours_week']];
   const now = Date.now(), Lref = referenceLiveHours(db, now);
   for (const ch of Object.values(db.channels)) {
     const r = (ch.rewards || []).find(x => x.id === ch.rewardId);
-    rows.push([ch.name || ch.login, 'https://www.twitch.tv/' + ch.login, modeOf(ch), wantsStreak(ch) ? 1 : 0,
+    rows.push([ch.name || ch.login, 'https://www.twitch.tv/' + ch.login, modeOf(ch),
       r ? r.title : '', goalCost(ch) ?? '', ch.balance ?? '', channelInfo(db, ch, now, Lref).L.toFixed(1)]);
   }
   download('twitch-autographs.csv', '﻿' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n'), 'text/csv');
@@ -264,4 +285,4 @@ $('exportCsv').onclick = () => {
 $('resetRate').onclick = () => send({ type: 'resetRate' });
 
 load();
-setInterval(() => { if (!pendingRender) renderSlots(); }, 30000);
+setInterval(() => { if (!pendingRender) { renderSlots(); renderStreaks(); } }, 30000);

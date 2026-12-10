@@ -1,5 +1,5 @@
 importScripts('logic.js');
-const { DEFAULT_SETTINGS, MODES, modeOf, loginFromUrl, dayKey, goalCost, computeCandidates } = self.TAF;
+const { DEFAULT_SETTINGS, MODES, modeOf, migrateChannel, loginFromUrl, dayKey, goalCost, computeCandidates } = self.TAF;
 
 const CLIENT_ID = 'kimne78kx3ncx6brgo4mv6wki5h1ko'; // публічний Client-ID вебсайту Twitch
 const LIVE_REFRESH_MS = 110 * 1000;
@@ -28,7 +28,7 @@ async function loadDb() {
   d.log = d.log || [];
   d.tabBeats = d.tabBeats || {};
   d.otherStreamTabs = d.otherStreamTabs || [];
-  for (const ch of Object.values(d.channels)) if (!MODES.includes(ch.mode)) ch.mode = modeOf(ch); // міграція з v2.0
+  for (const ch of Object.values(d.channels)) migrateChannel(ch);
   return d;
 }
 
@@ -40,7 +40,7 @@ function ensureChannel(db, login, now) {
       live: false, streamId: null, streamStart: null, game: '',
       balance: null, balanceAt: 0, balanceSrc: null,
       rewards: [], rewardId: null, rewardAuto: true, manualCost: null, pointsEnabled: null,
-      mode: 'goal', readyNotified: false,
+      mode: 'goal', gotAutograph: false, keepStreak: false, readyNotified: false,
       firstSeen: now, liveDays: {}, lastLiveCheck: 0, watch: {}, rate: { earned: 0, minutes: 0 },
       chests: 0, detailsAt: 0
     };
@@ -247,7 +247,7 @@ async function refreshFollows(db, now, force) {
     for (const ch of Object.values(db.channels)) if (!seen.has(ch.login)) ch.followed = false;
     // відписались і не додавали вручну — прибираємо, якщо немає ручних позначок
     for (const ch of Object.values(db.channels)) {
-      if (!ch.followed && !ch.manual && modeOf(ch) === 'goal' && !ch.manualCost) delete db.channels[ch.login];
+      if (!ch.followed && !ch.manual && modeOf(ch) === 'goal' && !ch.manualCost && !ch.gotAutograph && !ch.keepStreak) delete db.channels[ch.login];
     }
   }
   db.followsCount = follows.length;
@@ -410,7 +410,7 @@ function notifyReady(db) {
   if (!db.settings.notifyReady) return;
   for (const ch of Object.values(db.channels)) {
     const cost = goalCost(ch);
-    if (modeOf(ch) !== 'goal' || cost == null || typeof ch.balance !== 'number') continue;
+    if (modeOf(ch) !== 'goal' || ch.gotAutograph || cost == null || typeof ch.balance !== 'number') continue;
     if (ch.balance >= cost && !ch.readyNotified) {
       ch.readyNotified = true;
       notify('ready-' + ch.login, `Можна забрати розпис: ${ch.name}`,
@@ -483,6 +483,8 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
           if (!ch) return;
           const p = m.patch || {};
           if ('mode' in p && MODES.includes(p.mode)) { ch.mode = p.mode; ch.readyNotified = false; }
+          if ('gotAutograph' in p) { ch.gotAutograph = !!p.gotAutograph; ch.readyNotified = false; }
+          if ('keepStreak' in p) ch.keepStreak = !!p.keepStreak;
           if ('manualCost' in p) ch.manualCost = p.manualCost > 0 ? Math.round(p.manualCost) : null;
           if ('rewardId' in p) {
             if (p.rewardId) { ch.rewardId = p.rewardId; ch.rewardAuto = false; }
@@ -510,9 +512,10 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
           const data = m.data || {};
           for (const [login, v] of Object.entries(data.channels || {})) {
             const ch = ensureChannel(db, login, Date.now());
-            if (MODES.includes(v.mode)) ch.mode = v.mode;
-            else if (v.ignored) ch.mode = 'ignore';
-            else if (v.status === 'done') ch.mode = 'streak';
+            const imp = migrateChannel({ ...v });
+            if (MODES.includes(v.mode) || v.mode === 'streak' || v.ignored || v.status === 'done') ch.mode = imp.mode;
+            if (imp.gotAutograph || 'gotAutograph' in v) ch.gotAutograph = imp.gotAutograph;
+            if (imp.keepStreak || 'keepStreak' in v) ch.keepStreak = imp.keepStreak;
             if (v.manualCost) ch.manualCost = v.manualCost;
             if (v.manual) ch.manual = true;
           }
